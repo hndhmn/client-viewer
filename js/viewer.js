@@ -28,7 +28,8 @@ const viewport = $('viewport');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
 renderer.setClearColor(0x000000, 0); // the page colour shows through behind the model
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.9;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -43,22 +44,36 @@ controls.screenSpacePanning = true;
 // Soft studio sky: gives the gentle reflections.
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.55;
+scene.environmentIntensity = 0.4;
 
-const hemi = new THREE.HemisphereLight(0xffffff, 0xbdb8ad, 0.7);
-const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+// Warm sun, cool sky: sunny and shaded sides read clearly apart.
+const hemi = new THREE.HemisphereLight('#dde7f5', '#cdc3b0', 0.85);
+const sun = new THREE.DirectionalLight('#fff0dc', 3.4);
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
-sun.shadow.bias = -0.0003;
+sun.shadow.bias = -0.0001;
 scene.add(hemi, sun, sun.target);
 
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.16 }));
+// Ground that catches shadows, plus a soft pad under the model so it doesn't float.
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.18 }));
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 ground.visible = false;
 scene.add(ground);
+const pad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  uniforms: { tint: { value: new THREE.Color('#5b5345') }, strength: { value: 0.16 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'uniform vec3 tint; uniform float strength; varying vec2 vUv; void main(){ float d = length(vUv - 0.5) * 2.0; gl_FragColor = vec4(tint, strength * (1.0 - smoothstep(0.25, 1.0, d))); }',
+}));
+pad.rotation.x = -Math.PI / 2;
+pad.renderOrder = -1;
+pad.visible = false;
+scene.add(pad);
 
-const composer = new EffectComposer(renderer);
+// Multisampled buffers keep edges smooth with the ambient occlusion pass on.
+const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+const composer = new EffectComposer(renderer, target);
 composer.addPass(new RenderPass(scene, camera));
 const gtao = new GTAOPass(scene, camera, 300, 300);
 gtao.output = GTAOPass.OUTPUT.Default;
@@ -66,11 +81,12 @@ gtao.blendIntensity = 1;
 composer.addPass(gtao);
 composer.addPass(new OutputPass());
 
-const edgeMat = new THREE.LineBasicMaterial({ color: 0x141414, transparent: true, opacity: 0.4 });
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x1e1e1e, transparent: true, opacity: 0.28 });
 const CLAY = new THREE.Color('#efeeea');
 
 /* ---------- State ---------- */
-const opts = { ao: true, edges: true, shadows: true, clay: false };
+const opts = { ao: true, edges: true, shadows: true, clay: false, exact: false };
+let sunTime = 0.62;
 let model = null;
 let meshes = [];
 let layerGroups = [];
@@ -84,8 +100,10 @@ controls.addEventListener('change', invalidate);
 function applyTheme(t) {
   root.dataset.theme = t;
   const dark = t === 'dark';
-  hemi.groundColor.set(dark ? '#55534e' : '#bdb8ad');
-  ground.material.opacity = dark ? 0.32 : 0.16;
+  hemi.groundColor.set(dark ? '#5a554c' : '#cdc3b0');
+  ground.material.opacity = dark ? 0.34 : 0.18;
+  pad.material.uniforms.tint.value.set(dark ? '#000000' : '#5b5345');
+  pad.material.uniforms.strength.value = dark ? 0.3 : 0.16;
   $('themeBtn').setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
   invalidate();
 }
@@ -209,6 +227,68 @@ function rhinoColor(o, layers) {
   return m && m.color ? m.color.clone() : CLAY.clone();
 }
 
+const GLASS = new THREE.Color('#a8c3cf');
+
+// What a surface is, guessed from its layer, object or material name.
+function roleOf(name, src) {
+  if (/glass|glaz|curtain|window|vitr|skylight/.test(name)) return 'glass';
+  if (src && src.transparent && src.opacity < 0.9) return 'glass';
+  if (/pool|water|pond|fountain/.test(name)) return 'water';
+  if (/grass|lawn|turf|green|plant|tree|shrub|hedge|landscap|veget/.test(name)) return 'plant';
+  if (/metal|steel|alum|chrome|rail|track.?light/.test(name)) return 'metal';
+  return 'solid';
+}
+
+function makeMaterial(role, src) {
+  const base = { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 };
+  switch (role) {
+    case 'glass': return new THREE.MeshStandardMaterial({ ...base, roughness: 0.05, metalness: 0.1, envMapIntensity: 2.2, transparent: true, opacity: src && src.transparent && src.opacity < 0.9 ? src.opacity : 0.3, depthWrite: false });
+    case 'water': return new THREE.MeshStandardMaterial({ ...base, roughness: 0.06, metalness: 0, envMapIntensity: 2, transparent: true, opacity: 0.88 });
+    case 'plant': return new THREE.MeshStandardMaterial({ ...base, roughness: 0.95, metalness: 0, envMapIntensity: 0.4 });
+    case 'metal': return new THREE.MeshStandardMaterial({ ...base, roughness: 0.35, metalness: 0.5, envMapIntensity: 1.2 });
+    default: return new THREE.MeshStandardMaterial({ ...base, roughness: 0.62, metalness: 0, envMapIntensity: 1 });
+  }
+}
+
+// Presentation-model colour care: no pure black, no shouting colours.
+function soften(c) {
+  const hsl = c.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+  let { h, s, l } = hsl;
+  if (s > 0.35) s = 0.35 + (s - 0.35) * 0.35;
+  if (l < 0.2) l = 0.2 + l * 0.5;
+  if (l > 0.94) l = 0.94;
+  return new THREE.Color().setHSL(h, s, l, THREE.SRGBColorSpace);
+}
+
+function paint() {
+  meshes.forEach((m) => {
+    const d = m.userData;
+    m.material.color.copy(opts.clay && d.role !== 'glass' ? CLAY : opts.exact ? d.baseColor : d.softColor);
+  });
+  invalidate();
+}
+
+function placeSun() {
+  // 0 = morning (east), 1 = evening (west); north is Rhino's +Y.
+  const az = THREE.MathUtils.degToRad(90 + 180 * sunTime);
+  const el = THREE.MathUtils.degToRad(12 + 50 * Math.sin(Math.PI * sunTime));
+  const dir = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+  sun.position.copy(center).addScaledVector(dir, radius * 3);
+  sun.target.position.copy(center);
+  sun.color.set(sunTime < 0.15 || sunTime > 0.85 ? '#ffd9b0' : '#fff0dc');
+  // Low sun casts long shadows: widen the shadow area to match.
+  const ext = radius * (1.1 + 1.2 * (1 - Math.sin(el)));
+  const sc = sun.shadow.camera;
+  sc.left = sc.bottom = -ext;
+  sc.right = sc.top = ext;
+  sc.near = radius * 0.5;
+  sc.far = radius * 6;
+  sc.updateProjectionMatrix();
+  // Scale-aware offset: stops striped "shadow acne" on large or millimetre models.
+  sun.shadow.normalBias = (ext * 2 / sun.shadow.mapSize.x) * 1.5;
+  invalidate();
+}
+
 function setupModel(obj, kind) {
   if (model) { scene.remove(model); disposeModel(model); }
   model = obj;
@@ -223,18 +303,15 @@ function setupModel(obj, kind) {
     if (!o.isMesh) return;
     const src = Array.isArray(o.material) ? o.material[0] : o.material;
     const layer = layers[o.userData.attributes?.layerIndex];
-    const lname = (layer?.fullPath || layer?.name || '').toLowerCase();
-    let opacity = src && src.transparent && src.opacity < 1 ? src.opacity : 1;
-    if (opacity === 1 && /glass|glaz|vitr/.test(lname)) opacity = 0.35;
+    const lname = `${layer?.fullPath || layer?.name || ''} ${o.name || ''} ${src?.name || ''}`.toLowerCase();
+    const role = roleOf(lname, src);
     const color = rhinoColor(o, layers);
     o.userData.baseColor = color;
-    o.material = new THREE.MeshStandardMaterial({
-      color: color.clone(), roughness: 0.55, metalness: 0,
-      side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity >= 1,
-      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
-    });
+    o.userData.softColor = role === 'glass' ? color.clone().lerp(GLASS, 0.75) : soften(color);
+    o.userData.role = role;
+    o.material = makeMaterial(role, src);
     if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
-    o.castShadow = opacity >= 1;
+    o.castShadow = role !== 'glass';
     o.receiveShadow = true;
     meshes.push(o);
   });
@@ -243,6 +320,7 @@ function setupModel(obj, kind) {
   // A model drawn only in black (Rhino's default layer colour) reads better in clay.
   const darkCount = meshes.filter((m) => m.userData.baseColor.getHSL({ h: 0, s: 0, l: 0 }).l < 0.04).length;
   setOpt('clay', meshes.length > 0 && darkCount / meshes.length > 0.8);
+  paint();
 
   scene.add(obj);
   obj.updateMatrixWorld(true);
@@ -274,23 +352,16 @@ function frameScene() {
   ground.position.set(center.x, box.min.y - radius * 0.002, center.z);
   ground.scale.setScalar(radius * 20);
   ground.visible = opts.shadows;
+  pad.position.set(center.x, box.min.y - radius * 0.003, center.z);
+  pad.scale.setScalar(radius * 3.2);
 
-  const dir = new THREE.Vector3(-0.55, 0.85, 0.45).normalize(); // light from upper left
-  sun.position.copy(center).addScaledVector(dir, radius * 3);
-  sun.target.position.copy(center);
-  const s = sun.shadow.camera;
-  s.left = s.bottom = -radius * 1.15;
-  s.right = s.top = radius * 1.15;
-  s.near = radius * 0.5;
-  s.far = radius * 6;
-  s.updateProjectionMatrix();
-  sun.shadow.normalBias = radius * 0.0015;
+  placeSun();
 
   camera.near = radius / 500;
   camera.far = radius * 60;
   camera.updateProjectionMatrix();
 
-  gtao.updateGtaoMaterial({ radius: radius * 0.05, distanceExponent: 2, thickness: radius * 0.03, scale: 1.2, samples: 16, distanceFallOff: 1 });
+  gtao.updateGtaoMaterial({ radius: radius * 0.035, distanceExponent: 1.5, thickness: radius * 0.02, scale: 1.5, samples: 16, distanceFallOff: 1 });
   gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
 }
 
@@ -391,7 +462,7 @@ function setOpt(key, val) {
   document.querySelector(`[data-opt="${key}"]`)?.setAttribute('aria-pressed', String(val));
   if (key === 'edges') edgeMat.visible = val;
   if (key === 'shadows') { sun.castShadow = val; ground.visible = val && !!model; }
-  if (key === 'clay') meshes.forEach((m) => m.material.color.copy(val ? CLAY : m.userData.baseColor));
+  if (key === 'clay' || key === 'exact') paint();
   invalidate();
 }
 document.querySelectorAll('[data-opt]').forEach((b) => {
@@ -411,6 +482,7 @@ function setMode(pan) {
 $('orbitBtn').addEventListener('click', () => setMode(false));
 $('panBtn').addEventListener('click', () => setMode(true));
 $('homeBtn').addEventListener('click', home);
+$('sun').addEventListener('input', (e) => { sunTime = e.target.value / 100; placeSun(); });
 $('topBtn').addEventListener('click', top);
 $('panelToggle').addEventListener('click', () => {
   const open = $('panel').classList.toggle('open');
@@ -437,4 +509,4 @@ if (link) {
 }
 
 // For testing in a browser console.
-window.viewer = { scene, camera, controls, opts, setOpt, home };
+window.viewer = { scene, camera, controls, renderer, opts, setOpt, home, invalidate };

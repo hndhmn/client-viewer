@@ -2,6 +2,8 @@
 :root {
   color-scheme: light;
   --bg: #f4f3ef;
+  --bg-hi: #fbfaf8;
+  --bg-lo: #e6e3dc;
   --panel: #ffffff;
   --ink: #161616;
   --muted: #5f5e5a;
@@ -13,6 +15,8 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #1b1c1e;
+  --bg-hi: #26272a;
+  --bg-lo: #121314;
   --panel: #232427;
   --ink: #f1f0ec;
   --muted: #a8a69f;
@@ -64,7 +68,9 @@ button:focus-visible, .btn:focus-within, a:focus-visible { outline: 2px solid va
 
 /* Stage */
 .stage { flex: 1; display: flex; min-height: 0; }
-.viewport { flex: 1; position: relative; overflow: hidden; background: var(--bg); }
+.viewport { flex: 1; position: relative; overflow: hidden; background: radial-gradient(120% 90% at 50% 35%, var(--bg-hi) 0%, var(--bg) 60%, var(--bg-lo) 100%); }
+input[type=range] { width: 100%; height: 44px; accent-color: var(--ink); margin: 0; }
+.range-ends { display: flex; justify-content: space-between; font-size: 12px; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .empty, .loading, .error { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; }
 .empty[hidden], .loading[hidden], .error[hidden] { display: none; }
