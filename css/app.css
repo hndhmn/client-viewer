@@ -116,7 +116,43 @@ section > h2 { margin-bottom: 10px; }
 .row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini { border: 0; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; padding: 6px 4px; min-height: 32px; }
 
+/* Tools */
+.dock .sep { width: 1px; background: var(--line); margin: 6px 2px; }
+.pill.icon { width: 40px; padding: 0; display: grid; place-items: center; }
+.pill.icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.pill.solid { background: var(--ink); color: var(--panel); font-weight: 600; }
+.pill.ghost { background: var(--panel); box-shadow: var(--shadow); }
+.views { position: absolute; top: 16px; left: 16px; right: 16px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; pointer-events: none; }
+.views > * { pointer-events: auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; background: var(--panel); border-radius: 20px; box-shadow: var(--shadow); }
+.chip button { height: 40px; border: 0; background: transparent; cursor: pointer; padding: 0 14px; border-radius: 20px; }
+.chip button.x { width: 32px; padding: 0; color: var(--muted); }
+.chip.on { background: var(--ink); }
+.chip.on button { color: var(--panel); }
+.namebox { position: absolute; top: 68px; left: 16px; width: min(300px, calc(100% - 32px)); background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); padding: 14px; display: flex; flex-direction: column; gap: 8px; z-index: 3; }
+.namebox label { font-weight: 600; font-size: 13px; }
+.namebox input { height: 44px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); padding: 0 12px; font-size: 16px; }
+.namebox-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.hint, .caption { position: absolute; left: 50%; transform: translateX(-50%); bottom: 88px; margin: 0; background: var(--panel); color: var(--ink); box-shadow: var(--shadow); border-radius: 20px; padding: 10px 16px; font-size: 13px; text-align: center; max-width: calc(100% - 32px); pointer-events: none; }
+.caption { font-size: 18px; font-weight: 600; padding: 12px 22px; }
+.labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.mlabel { position: absolute; transform: translate(-50%, -50%); background: var(--ink); color: var(--panel); font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 8px; white-space: nowrap; }
+.snap { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; border: 2px solid #fff; background: var(--accent); box-shadow: 0 0 0 1px rgba(0,0,0,0.3); pointer-events: none; }
+.clear-measure { position: absolute; right: 20px; bottom: 20px; background: var(--panel); box-shadow: var(--shadow); }
+.seg { display: flex; gap: 4px; margin-bottom: 8px; }
+.seg.wrap { flex-wrap: wrap; }
+.seg button { flex: 1 1 auto; min-height: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; cursor: pointer; white-space: nowrap; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); font-weight: 600; }
+.slider-label { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 4px; }
+.sec-row { display: flex; gap: 8px; align-items: center; }
+canvas.walk { cursor: crosshair; }
+canvas.measure { cursor: crosshair; }
+
 @media (max-width: 760px) {
+  .dock #panBtn, .dock .sep { display: none; }
+  .hint, .caption { bottom: 76px; }
+  .clear-measure { right: 12px; bottom: 76px; }
   .brand { display: none; }
   .top { gap: 12px; padding: 0 12px; }
   #openLabel { display: none; }
@@ -132,3 +168,4 @@ section > h2 { margin-bottom: 10px; }
   .dock #topBtn { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .panel, .bar span { transition: none; } }
+@media (max-width: 760px) { .views { top: 72px; left: 12px; right: 12px; } .namebox { top: 124px; } }

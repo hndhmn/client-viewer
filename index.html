@@ -19,7 +19,8 @@
 <script type="importmap">
 { "imports": {
   "three": "./vendor/three/build/three.module.js",
-  "three/addons/": "./vendor/three/addons/"
+  "three/addons/": "./vendor/three/addons/",
+  "three-mesh-bvh": "./vendor/three-mesh-bvh/index.module.js"
 } }
 </script>
 </head>
@@ -76,16 +77,62 @@
       </div>
     </div>
 
+    <div class="views" id="viewsBar" hidden>
+      <div class="chips" id="viewChips"></div>
+      <button class="pill solid" id="tourBtn" hidden>Play tour</button>
+      <button class="pill ghost" id="addViewBtn" hidden>+ Save view</button>
+      <button class="pill ghost" id="shareBtn" hidden>Copy client link</button>
+    </div>
+    <form class="namebox" id="nameBox" hidden>
+      <label for="viewName">Name this view</label>
+      <input id="viewName" type="text" maxlength="40" placeholder="Living room" autocomplete="off">
+      <div class="namebox-actions">
+        <button class="pill" type="button" id="nameCancel">Cancel</button>
+        <button class="pill solid" type="submit">Save</button>
+      </div>
+    </form>
+
+    <div class="labels" id="labels" aria-live="polite"></div>
+    <div class="snap" id="snapDot" hidden></div>
+    <p class="hint" id="hint" hidden></p>
+    <p class="caption" id="caption" hidden></p>
+
     <div class="dock left" id="navDock" hidden>
       <button class="pill on" id="orbitBtn" aria-pressed="true">Orbit</button>
       <button class="pill" id="panBtn" aria-pressed="false">Pan</button>
+      <button class="pill" id="walkBtn" aria-pressed="false">Walk</button>
+      <button class="pill" id="measureBtn" aria-pressed="false">Measure</button>
+      <span class="sep" aria-hidden="true"></span>
       <button class="pill" id="homeBtn">Home</button>
       <button class="pill" id="topBtn">Top</button>
+      <button class="pill icon" id="shotBtn" aria-label="Save a picture of this view" title="Save picture">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+      </button>
     </div>
+    <button class="pill clear-measure" id="clearMeasure" hidden>Clear measurements</button>
     <button class="pill panel-toggle" id="panelToggle" aria-expanded="false" aria-controls="panel" hidden>Layers &amp; display</button>
   </div>
 
   <aside class="panel" id="panel">
+    <section id="optSec" hidden>
+      <h2>Design options</h2>
+      <div class="seg wrap" id="options" role="group" aria-label="Design options"></div>
+    </section>
+    <section>
+      <h2>Cut</h2>
+      <div class="seg wrap" id="levels" role="group" aria-label="Levels"></div>
+      <label class="slider-label" for="cutH"><span>Plan cut height</span><span id="cutHVal">Off</span></label>
+      <input id="cutH" type="range" min="0" max="1000" value="1000">
+      <div class="seg" id="secAxis" role="group" aria-label="Vertical section">
+        <button type="button" data-axis="off" aria-pressed="true">No section</button>
+        <button type="button" data-axis="x" aria-pressed="false">Long</button>
+        <button type="button" data-axis="z" aria-pressed="false">Cross</button>
+      </div>
+      <div class="sec-row" id="secRow" hidden>
+        <input id="secPos" type="range" min="0" max="1000" value="500" aria-label="Section position">
+        <button class="mini" type="button" id="secFlip">Flip</button>
+      </div>
+    </section>
     <section>
       <h2>Display</h2>
       <div class="rows">

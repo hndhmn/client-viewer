@@ -6,6 +6,14 @@ A web viewer for Rhino models, for sharing with clients. It has a clay-studio lo
 - `index.html`: the viewer. Open a .3dm or .glb file from your computer, or load one from a link.
 - `builder.html`: paste a Dropbox share link and get a client link.
 
+## Tools
+- **Walk:** click any floor to glide there at eye level; drag to look around; scroll to step.
+- **Saved views and tour:** open the editing link (`&edit=1`), move to a view, press “+ Save view”. “Copy client link” gives a link that includes the views; clients get a “Play tour” button.
+- **Cut:** level buttons (found automatically from floor slabs), a plan-cut slider, and long or cross sections with a position slider.
+- **Measure:** click two points; corners snap.
+- **Picture:** the camera button saves a PNG of the current view.
+- **Design options:** layers named `OPT-A …`, `Option B …` or `Option 2 …` become an Option A/B switch.
+
 ## Client links
 `index.html?m=<model link>&t=<project name>&c=<subtitle>&theme=dark`
 

@@ -37,6 +37,9 @@
 
     $('link').textContent = url.href;
     $('open').href = url.href;
+    const edit = new URL(url.href);
+    edit.searchParams.set('edit', '1');
+    $('edit').href = edit.href;
     $('out').hidden = false;
   });
 

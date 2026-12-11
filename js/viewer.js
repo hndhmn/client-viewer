@@ -8,6 +8,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { config } from './config.js';
+import { initFeatures } from './features.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -32,6 +33,9 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.9;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.localClippingEnabled = true;
+// Cut planes shared by every model material (local clipping also clips shadows).
+const cutPlanes = [];
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 1000);
@@ -78,10 +82,11 @@ composer.addPass(new RenderPass(scene, camera));
 const gtao = new GTAOPass(scene, camera, 300, 300);
 gtao.output = GTAOPass.OUTPUT.Default;
 gtao.blendIntensity = 1;
+gtao.normalMaterial.clippingPlanes = cutPlanes;
 composer.addPass(gtao);
 composer.addPass(new OutputPass());
 
-const edgeMat = new THREE.LineBasicMaterial({ color: 0x1e1e1e, transparent: true, opacity: 0.28 });
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x1e1e1e, transparent: true, opacity: 0.28, clippingPlanes: cutPlanes });
 const CLAY = new THREE.Color('#efeeea');
 
 /* ---------- State ---------- */
@@ -92,6 +97,9 @@ let meshes = [];
 let layerGroups = [];
 let radius = 10;
 let center = new THREE.Vector3();
+let modelBox = new THREE.Box3();
+let unit = 1; // metres per model unit
+let option = null; // active design option, if the model has any
 let needsRender = true;
 const invalidate = () => { needsRender = true; };
 controls.addEventListener('change', invalidate);
@@ -126,13 +134,20 @@ const ro = new ResizeObserver(() => {
 });
 ro.observe(viewport);
 
+const frameHooks = [];
+function renderNow() {
+  if (opts.ao && model) composer.render();
+  else renderer.render(scene, camera);
+}
 function loop() {
   requestAnimationFrame(loop);
+  const now = performance.now();
+  frameHooks.forEach((f) => f(now));
   if (controls.update()) needsRender = true;
   if (!needsRender) return;
   needsRender = false;
-  if (opts.ao && model) composer.render();
-  else renderer.render(scene, camera);
+  renderNow();
+  frameHooks.forEach((f) => f(now, true));
 }
 loop();
 
@@ -228,6 +243,18 @@ function rhinoColor(o, layers) {
 }
 
 const GLASS = new THREE.Color('#a8c3cf');
+// Section cuts: the inside of a cut solid is drawn as flat poché.
+const capUniforms = { capColor: { value: new THREE.Color('#45423e') }, capOn: { value: 0 } };
+function addCap(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.capColor = capUniforms.capColor;
+    sh.uniforms.capOn = capUniforms.capOn;
+    sh.fragmentShader = 'uniform vec3 capColor;\nuniform float capOn;\n' + sh.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      '#include <dithering_fragment>\n  if (capOn > 0.5 && !gl_FrontFacing) gl_FragColor = vec4(capColor, 1.0);');
+  };
+  return mat;
+}
 
 // What a surface is, guessed from its layer, object or material name.
 function roleOf(name, src) {
@@ -240,13 +267,13 @@ function roleOf(name, src) {
 }
 
 function makeMaterial(role, src) {
-  const base = { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 };
+  const base = { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, clippingPlanes: cutPlanes, clipShadows: true };
   switch (role) {
     case 'glass': return new THREE.MeshStandardMaterial({ ...base, roughness: 0.05, metalness: 0.1, envMapIntensity: 2.2, transparent: true, opacity: src && src.transparent && src.opacity < 0.9 ? src.opacity : 0.3, depthWrite: false });
     case 'water': return new THREE.MeshStandardMaterial({ ...base, roughness: 0.06, metalness: 0, envMapIntensity: 2, transparent: true, opacity: 0.88 });
-    case 'plant': return new THREE.MeshStandardMaterial({ ...base, roughness: 0.95, metalness: 0, envMapIntensity: 0.4 });
-    case 'metal': return new THREE.MeshStandardMaterial({ ...base, roughness: 0.35, metalness: 0.5, envMapIntensity: 1.2 });
-    default: return new THREE.MeshStandardMaterial({ ...base, roughness: 0.62, metalness: 0, envMapIntensity: 1 });
+    case 'plant': return addCap(new THREE.MeshStandardMaterial({ ...base, roughness: 0.95, metalness: 0, envMapIntensity: 0.4 }));
+    case 'metal': return addCap(new THREE.MeshStandardMaterial({ ...base, roughness: 0.35, metalness: 0.5, envMapIntensity: 1.2 }));
+    default: return addCap(new THREE.MeshStandardMaterial({ ...base, roughness: 0.62, metalness: 0, envMapIntensity: 1 }));
   }
 }
 
@@ -322,16 +349,27 @@ function setupModel(obj, kind) {
   setOpt('clay', meshes.length > 0 && darkCount / meshes.length > 0.8);
   paint();
 
+  meshes.forEach((m) => { m.userData.layerOn = m.visible; });
   scene.add(obj);
   obj.updateMatrixWorld(true);
   frameScene();
+  unit = kind === '3dm' ? unitOf(obj.userData.settings, radius) : 1;
   buildLayers(obj, kind, layers);
   show('none');
   $('navDock').hidden = false;
   $('panelToggle').hidden = false;
+  features.onModel();
   home();
   invalidate();
   setTimeout(buildEdges, 30);
+}
+
+// Metres per model unit, from the Rhino file's unit setting (or a guess from its size).
+function unitOf(settings, r) {
+  const v = settings?.modelUnitSystem?.value ?? settings?.modelUnitSystem;
+  const table = { 1: 1e-6, 2: 1e-3, 3: 1e-2, 4: 1, 5: 1e3, 8: 0.0254, 9: 0.3048 };
+  if (table[v]) return table[v];
+  return r > 2000 ? 1e-3 : 1;
 }
 
 function disposeModel(obj) {
@@ -348,6 +386,7 @@ function frameScene() {
   const sphere = box.getBoundingSphere(new THREE.Sphere());
   radius = Math.max(sphere.radius, 0.01);
   center = sphere.center;
+  modelBox = box;
 
   ground.position.set(center.x, box.min.y - radius * 0.002, center.z);
   ground.scale.setScalar(radius * 20);
@@ -365,17 +404,22 @@ function frameScene() {
   gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
 }
 
-function viewFrom(dir) {
+// Camera position and target that frame the whole model from a direction.
+function viewFor(dir) {
   const fov = THREE.MathUtils.degToRad(camera.fov);
   let dist = radius / Math.sin(fov / 2) * 0.88;
   if (camera.aspect < 1) dist /= camera.aspect;
-  camera.position.copy(center).addScaledVector(dir.clone().normalize(), dist * 0.95);
-  controls.target.copy(center);
+  return { pos: center.clone().addScaledVector(dir.clone().normalize(), dist * 0.95), target: center.clone() };
+}
+const homeView = () => viewFor(new THREE.Vector3(1, 0.75, 1));
+const topView = () => viewFor(new THREE.Vector3(0, 1, 0.0001));
+function home() {
+  const v = homeView();
+  camera.position.copy(v.pos);
+  controls.target.copy(v.target);
   controls.update();
   invalidate();
 }
-const home = () => viewFrom(new THREE.Vector3(1, 0.75, 1));
-const top = () => viewFrom(new THREE.Vector3(0, 1, 0.0001));
 
 /* ---------- Edges (built in small batches so the page stays responsive) ---------- */
 function buildEdges() {
@@ -419,6 +463,7 @@ function buildLayers(obj, kind, layers) {
     });
   }
   layerGroups = [...groups.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]);
+  buildOptions();
   const box = $('layers');
   box.textContent = '';
   if (layerGroups.length > 60 || layerGroups.length === 0) {
@@ -444,17 +489,57 @@ function buildLayers(obj, kind, layers) {
     b.addEventListener('click', () => {
       const v = b.getAttribute('aria-pressed') !== 'true';
       b.setAttribute('aria-pressed', String(v));
-      g.items.forEach((m) => { m.visible = v; });
-      invalidate();
+      g.items.forEach((m) => { m.userData.layerOn = v; });
+      applyVisibility();
     });
     g.button = b;
     box.append(b);
   });
 }
 $('allLayers').addEventListener('click', () => {
-  layerGroups.forEach((g) => { g.items.forEach((m) => { m.visible = true; }); g.button?.setAttribute('aria-pressed', 'true'); });
-  invalidate();
+  layerGroups.forEach((g) => { g.items.forEach((m) => { m.userData.layerOn = true; }); g.button?.setAttribute('aria-pressed', 'true'); });
+  applyVisibility();
 });
+
+function applyVisibility() {
+  meshes.forEach((m) => { m.visible = m.userData.layerOn && (!m.userData.opt || m.userData.opt === option); });
+  invalidate();
+}
+
+/* ---------- Design options: layers named "OPT-A", "Option B", "Option 2"… ---------- */
+function buildOptions() {
+  const re = /^(?:opt|option)[\s._-]*([a-z0-9]+)(?=$|[\s._-])/i;
+  const keys = new Set();
+  layerGroups.forEach((g) => {
+    const seg = (g.full || g.name || '').split('::').find((part) => re.test(part.trim()));
+    const key = seg ? seg.trim().match(re)[1].toUpperCase() : null;
+    g.items.forEach((m) => { m.userData.opt = key; });
+    if (key) keys.add(key);
+  });
+  const list = [...keys].sort();
+  const box = $('options');
+  box.textContent = '';
+  $('optSec').hidden = list.length < 2;
+  if (list.length < 2) {
+    meshes.forEach((m) => { m.userData.opt = null; });
+    option = null;
+    return;
+  }
+  option = list[0];
+  list.forEach((k) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = `Option ${k}`;
+    b.setAttribute('aria-pressed', String(k === option));
+    b.addEventListener('click', () => {
+      option = k;
+      box.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      applyVisibility();
+    });
+    box.append(b);
+  });
+  applyVisibility();
+}
 
 /* ---------- Display options ---------- */
 function setOpt(key, val) {
@@ -469,21 +554,8 @@ document.querySelectorAll('[data-opt]').forEach((b) => {
   b.addEventListener('click', () => setOpt(b.dataset.opt, !opts[b.dataset.opt]));
 });
 
-/* ---------- Navigation ---------- */
-function setMode(pan) {
-  controls.mouseButtons.LEFT = pan ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
-  controls.mouseButtons.RIGHT = pan ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
-  controls.touches.ONE = pan ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
-  $('orbitBtn').classList.toggle('on', !pan);
-  $('panBtn').classList.toggle('on', pan);
-  $('orbitBtn').setAttribute('aria-pressed', String(!pan));
-  $('panBtn').setAttribute('aria-pressed', String(pan));
-}
-$('orbitBtn').addEventListener('click', () => setMode(false));
-$('panBtn').addEventListener('click', () => setMode(true));
-$('homeBtn').addEventListener('click', home);
+/* ---------- Panel ---------- */
 $('sun').addEventListener('input', (e) => { sunTime = e.target.value / 100; placeSun(); });
-$('topBtn').addEventListener('click', top);
 $('panelToggle').addEventListener('click', () => {
   const open = $('panel').classList.toggle('open');
   $('panelToggle').setAttribute('aria-expanded', String(open));
@@ -497,6 +569,21 @@ viewport.addEventListener('drop', (e) => {
   e.preventDefault();
   $('empty').classList.remove('drag');
   loadFromFile(e.dataTransfer.files[0]);
+});
+
+/* ---------- Tools: walk, views, tour, cuts, measure, screenshot ---------- */
+const features = initFeatures({
+  THREE, scene, camera, controls, renderer, canvas, viewport, frameHooks, capUniforms, edgeMat, cutPlanes,
+  invalidate, renderNow, homeView, topView,
+  get meshes() { return meshes; },
+  get box() { return modelBox; },
+  get center() { return center; },
+  get radius() { return radius; },
+  get unit() { return unit; },
+  get title() { return $('title').textContent; },
+  modelLink: params.get('m'),
+  editing: !params.get('m') || params.get('edit') === '1',
+  savedViews: params.get('v'),
 });
 
 /* ---------- Start ---------- */
